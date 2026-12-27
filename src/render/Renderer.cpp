@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "GL.h"
@@ -197,6 +198,14 @@ void Renderer::bindTarget(int id, int screenW, int screenH) {
         if (enabled_) BindFramebuffer(FRAMEBUFFER, screenFbo_);
     }
     if (target_ < 0 && screenW > 0) setViewport(0, 0, screenW, screenH);
+    static const bool logClip = std::getenv("GMRUNNER_LOG_CLIP") && std::getenv("GMRUNNER_LOG_CLIP")[0] == '1';
+    if (logClip) {
+        static int lastTarget = -999;
+        if (target_ != lastTarget) {
+            fprintf(stderr, "[clip] bindTarget id=%d flipped=%d targetH=%d\n", target_, targetFlipped_ ? 1 : 0, targetH_);
+            lastTarget = target_;
+        }
+    }
     matrixVersion_++;
     applyDepthState();
 }
@@ -217,7 +226,17 @@ void Renderer::setScissor(int x, int y, int w, int h) {
     scissor_[0] = x, scissor_[1] = y, scissor_[2] = w, scissor_[3] = h;
     if (!enabled_) return;
     Enable(SCISSOR_TEST);
-    Scissor(x, targetFlipped_ ? y : targetH_ - y - h, w, h);
+    int gy = targetFlipped_ ? y : targetH_ - y - h;
+    static const bool logClip = std::getenv("GMRUNNER_LOG_CLIP") && std::getenv("GMRUNNER_LOG_CLIP")[0] == '1';
+    if (logClip) {
+        static int lx = -99999, ly = -99999, lw = -99999, lh = -99999, lgy = -99999, lt = -999;
+        if (x != lx || y != ly || w != lw || h != lh || gy != lgy || target_ != lt) {
+            fprintf(stderr, "[clip] scissor target=%d xywh=(%d,%d,%d,%d) gy=%d targetH=%d\n",
+                    target_, x, y, w, h, gy, targetH_);
+            lx = x, ly = y, lw = w, lh = h, lgy = gy, lt = target_;
+        }
+    }
+    Scissor(x, gy, w, h);
 }
 
 void Renderer::setProjection(double x, double y, double w, double h, double angle) {

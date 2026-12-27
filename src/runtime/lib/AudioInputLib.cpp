@@ -354,6 +354,14 @@ GMFN(gamepad_button_check_released) {
     Input::Pad* p = readButton(rt, argc, args, b);
     return boolV(p && b >= 0 && p->released[b]);
 }
+GMFN(gamepad_button_check_any) {
+    Input::Pad* p = pad(rt, I(0));
+    if (!p || !p->connected) return boolV(false);
+    for (int i = 0; i < GP_BUTTON_COUNT; i++) {
+        if (p->down[i]) return boolV(true);
+    }
+    return boolV(false);
+}
 GMFN(gamepad_button_value) {
     int b;
     Input::Pad* p = readButton(rt, argc, args, b);
@@ -464,6 +472,7 @@ void registerInputBuiltins(Runner& rt) {
     GMREG(mouse_clear);
     GMREG(gamepad_is_supported); GMREG(gamepad_get_device_count); GMREG(gamepad_is_connected);
     GMREG(gamepad_button_check); GMREG(gamepad_button_check_pressed); GMREG(gamepad_button_check_released);
+    GMREG(gamepad_button_check_any);
     GMREG(gamepad_button_value); GMREG(gamepad_axis_value); GMREG(gamepad_set_button_threshold);
     GMREG(gamepad_get_description); GMREG(gamepad_get_guid); GMREG(gamepad_get_mapping);
     GMREG(gamepad_test_mapping); GMREG(gamepad_remove_mapping); GMREG(gamepad_axis_count); GMREG(gamepad_button_count);

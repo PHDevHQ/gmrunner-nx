@@ -583,7 +583,12 @@ void registerDrawBuiltins(Runner& rt) {
                           // Switch / PlayStation system calls of games built for those consoles
                           "switch_controller_support_set_defaults", "switch_controller_support_set_singleplayer_only",
                           "switch_controller_set_supported_styles", "switch_controller_vibrate_hd",
-                          "ps4_touchpad_mouse_enable", "ps5_gamepad_set_vibration_mode"})
+                          "ps4_touchpad_mouse_enable", "ps5_gamepad_set_vibration_mode",
+                          "psn_init_np_libs", "psn_init_trophy", "psn_load_modules",
+                          "psn_np_commerce_dialog_tick", "psn_post_uds_event", "psn_tick",
+                          "psn_unlock_trophy", "switch_show_store",
+                          "shader_replace_simple_init_raw", "shader_replace_simple_raw",
+                          "shader_replace_simple_sync"})
         rt.vm.registerBuiltin(n, fn_noop);
     for (const char* n : {"dbg_view", "dbg_section"}) rt.vm.registerBuiltin(n, fn_dbg_handle);
     GMREG(window_get_visible_rects);
@@ -618,7 +623,8 @@ void registerDrawBuiltins(Runner& rt) {
     for (const char* n : {"steam_is_screenshot_requested", "steam_initialised", "steam_stats_ready",
                           "is_debug_overlay_open", "is_mouse_over_debug_overlay", "is_keyboard_used_debug_overlay",
                           "steam_is_overlay_enabled", "steam_is_overlay_activated", "steam_get_achievement",
-                          "achievement_available", "achievement_login_status"})
+                          "achievement_available", "achievement_login_status",
+                          "psn_get_trophy_unlock_state"})
         rt.vm.registerBuiltin(n, fn_false_);
     for (const char* n : {"steam_get_app_id", "steam_get_user_account_id", "steam_get_stat_int",
                           "steam_get_stat_float", "display_aa"})

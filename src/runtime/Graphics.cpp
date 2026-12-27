@@ -1544,12 +1544,15 @@ void Graphics::surfaceCopy(int dest, double x, double y, int src) {
     int t = surfaces_[dest];
     bindAndSetup(t, r_.targetWidth(t), r_.targetHeight(t));
     bool ab = alphaBlend_;
+    bool cm[4] = {colorMask_[0], colorMask_[1], colorMask_[2], colorMask_[3]};
     int sh = shader_;
     r_.setShader(-1);
     setAlphaBlend(false);
+    setColorWrite(true, true, true, true);
     int st = surfaces_[src];
     int w = r_.targetWidth(st), h = r_.targetHeight(st);
     drawTexRect(r_.targetTexture(st), w, h, 0, 0, w, h, 0, 0, w, h, x, y, 1, 1, 0, 0xFFFFFF, 1);
+    setColorWrite(cm[0], cm[1], cm[2], cm[3]);
     setAlphaBlend(ab);
     r_.setShader(sh);
     restoreState(saved);
@@ -1619,11 +1622,14 @@ void Graphics::surfaceCopyPart(int dest, double x, double y, int src, double lef
     int t = surfaces_[dest];
     bindAndSetup(t, r_.targetWidth(t), r_.targetHeight(t));
     bool ab = alphaBlend_;
+    bool cm[4] = {colorMask_[0], colorMask_[1], colorMask_[2], colorMask_[3]};
     int shd = shader_;
     r_.setShader(-1);
     setAlphaBlend(false);
+    setColorWrite(true, true, true, true);
     drawTexRect(r_.targetTexture(st), sw, sh, l, tp, r - l, b - tp, 0, 0, r - l, b - tp, x + (l - left), y + (tp - top),
                 1, 1, 0, 0xFFFFFF, 1);
+    setColorWrite(cm[0], cm[1], cm[2], cm[3]);
     setAlphaBlend(ab);
     r_.setShader(shd);
     restoreState(saved);
@@ -2171,11 +2177,14 @@ bool Graphics::writeSurface(int id, const uint8_t* rgba, int w, int h) {
     int t = surfaces_[id];
     bindAndSetup(t, r_.targetWidth(t), r_.targetHeight(t));
     bool ab = alphaBlend_;
+    bool cm[4] = {colorMask_[0], colorMask_[1], colorMask_[2], colorMask_[3]};
     int sh = shader_;
     r_.setShader(-1);
     setAlphaBlend(false);  // the pixels replace what is there, alpha included
+    setColorWrite(true, true, true, true);
     drawTexRect(tex, w, h, 0, 0, w, h, 0, 0, w, h, 0, 0, 1, 1, 0, 0xFFFFFF, 1);
     r_.flush();
+    setColorWrite(cm[0], cm[1], cm[2], cm[3]);
     setAlphaBlend(ab);
     r_.setShader(sh);
     restoreState(saved);

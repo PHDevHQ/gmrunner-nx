@@ -672,6 +672,24 @@ GMFN(camera_get_view_border_x) { Camera* c = cam(rt, I(0)); return Value(c ? c->
 GMFN(camera_get_view_border_y) { Camera* c = cam(rt, I(0)); return Value(c ? c->vborder : 0.0); }
 GMFN(camera_get_view_speed_x) { Camera* c = cam(rt, I(0)); return Value(c ? c->hspeed : 0.0); }
 GMFN(camera_get_view_speed_y) { Camera* c = cam(rt, I(0)); return Value(c ? c->vspeed : 0.0); }
+GMFN(camera_copy_transforms) {
+    Camera* dst = cam(rt, I(0));
+    Camera* src = cam(rt, I(1));
+    if (!dst || !src) return Value();
+    dst->x = src->x;
+    dst->y = src->y;
+    dst->w = src->w;
+    dst->h = src->h;
+    dst->angle = src->angle;
+    dst->viewSet = src->viewSet;
+    dst->cx = src->cx;
+    dst->cy = src->cy;
+    dst->customView = src->customView;
+    dst->customProj = src->customProj;
+    std::copy(src->viewMat, src->viewMat + 16, dst->viewMat);
+    std::copy(src->projMat, src->projMat + 16, dst->projMat);
+    return Value();
+}
 
 // ---------------------------------------------------------------------------------------------
 // Game speed
@@ -1572,6 +1590,7 @@ void registerGms2Builtins(Runner& rt) {
     GMREG(view_set_hport); GMREG(view_get_xport); GMREG(view_get_yport); GMREG(view_set_xport);
     GMREG(view_set_yport); GMREG(view_get_surface_id); GMREG(view_set_surface_id); GMREG(camera_get_view_border_x);
     GMREG(camera_get_view_border_y); GMREG(camera_get_view_speed_x); GMREG(camera_get_view_speed_y);
+    GMREG(camera_copy_transforms);
     GMREG(game_set_speed); GMREG(game_get_speed); GMREG(asset_get_index); GMREG(asset_get_type); GMREG(font_get_size);
     GMREG(draw_text_transformed_color); GMALIAS(draw_text_transformed_colour, draw_text_transformed_color);
     GMREG(draw_text_ext_transformed_color); GMALIAS(draw_text_ext_transformed_colour, draw_text_ext_transformed_color);
