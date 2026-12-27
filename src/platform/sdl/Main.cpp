@@ -3,6 +3,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +20,9 @@
 #include "data/DataWin.h"
 #include "platform/sdl/Host.h"
 #include "platform/sdl/Target.h"
+#ifdef __SWITCH__
+#include "platform/sdl/SwitchAudio.h"
+#endif
 #include "render/GL.h"
 #include "render/Renderer.h"
 #include "runtime/Audio.h"
@@ -31,10 +35,13 @@ using namespace gm::host;
 
 namespace {
 
-void audioCallback(void* user, Uint8* stream, int len) {
-    auto* audio = static_cast<Audio*>(user);
-    audio->mix(reinterpret_cast<float*>(stream), len / static_cast<int>(sizeof(float) * 2));
-}
+#ifndef __SWITCH__
+constexpr int kQueuedAudioFrames = 1024;
+constexpr int kQueuedAudioChannels = 2;
+constexpr Uint32 kQueuedAudioBlockBytes =
+    kQueuedAudioFrames * kQueuedAudioChannels * static_cast<Uint32>(sizeof(float));
+constexpr Uint32 kQueuedAudioTargetBlocks = 3;
+#endif
 
 std::string gameNameOf(const DataWin& dw) { return dw.gen.name.empty() ? "game" : std::string(dw.gen.name); }
 
@@ -264,7 +271,9 @@ int runOnce(int argc, char** argv) {
     Uint32 flags = SDL_INIT_TIMER | SDL_INIT_EVENTS;
     if (tgt.sdlControllers) flags |= SDL_INIT_GAMECONTROLLER;
     if (!opt.headless) flags |= SDL_INIT_VIDEO;
+#ifndef __SWITCH__
     if (!opt.mute && !opt.headless && opt.recordAudio.empty()) flags |= SDL_INIT_AUDIO;
+#endif
     // Keep Ctrl+C / kill working even if game code is stuck in a loop (SDL would turn the signal
     // into a quit event that a stuck loop never reads).
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
@@ -293,7 +302,12 @@ int runOnce(int argc, char** argv) {
     platform.pads = &input.pads;
     // One game at a time; game_change replaces it (and its audio device) in the same window.
     std::unique_ptr<Runner> rt;
+#ifdef __SWITCH__
+    SwitchAudioOut nativeAudio;
+#else
     SDL_AudioDeviceID audioDev = 0;
+    std::vector<float> queuedAudioBuffer(kQueuedAudioFrames * kQueuedAudioChannels);
+#endif
     auto startGame = [&](const std::vector<std::string>& params) {
         std::string saveDir = opt.saveDir.empty() ? targetSaveDir(gameName, opt.profileSaves) : opt.saveDir;
         makeDirs(saveDir);
@@ -317,18 +331,58 @@ int runOnce(int argc, char** argv) {
             input.menu.draw(r, w, h);
         };
         if (!opt.mute && !opt.headless && opt.recordAudio.empty()) {
-            SDL_AudioSpec want{}, have{};
-            want.freq = Audio::kRate;
-            want.format = AUDIO_F32SYS;
-            want.channels = 2;
-            want.samples = 1024;
-            want.callback = audioCallback;
-            want.userdata = rt->audio.get();
-            audioDev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-            if (audioDev) SDL_PauseAudioDevice(audioDev, 0);
-            else fprintf(stderr, "[audio] %s\n", SDL_GetError());
+#ifdef __SWITCH__
+            if (!nativeAudio.ready()) nativeAudio.initialize();
+            rt->audioOutput = nativeAudio.ready();
+#else
+            if (!audioDev) {
+                SDL_AudioSpec want{}, have{};
+                want.freq = Audio::kRate;
+                want.format = AUDIO_F32SYS;
+                want.channels = kQueuedAudioChannels;
+                want.samples = kQueuedAudioFrames;
+                want.callback = nullptr;
+                want.userdata = nullptr;
+                audioDev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+                if (audioDev) {
+                    fprintf(stderr,
+                            "[audio-queue] opened device %u, freq=%d format=0x%x channels=%u "
+                            "samples=%u block=%u target=%u\n",
+                            audioDev, have.freq, have.format, have.channels, have.samples,
+                            kQueuedAudioBlockBytes,
+                            kQueuedAudioBlockBytes * kQueuedAudioTargetBlocks);
+                    SDL_PauseAudioDevice(audioDev, 0);
+                } else {
+                    fprintf(stderr, "[audio-queue] open failed: %s\n", SDL_GetError());
+                }
+            } else {
+                SDL_ClearQueuedAudio(audioDev);
+                fprintf(stderr,
+                        "[audio-queue] attached device %u to mixer %p, status=%d, queued=%u\n",
+                        audioDev, static_cast<void*>(rt->audio.get()),
+                        static_cast<int>(SDL_GetAudioDeviceStatus(audioDev)),
+                        SDL_GetQueuedAudioSize(audioDev));
+            }
             rt->audioOutput = audioDev != 0;
+#endif
         }
+    };
+    auto pumpAudioOutput = [&]() {
+#ifdef __SWITCH__
+        nativeAudio.pump(rt ? rt->audio.get() : nullptr);
+#else
+        if (!audioDev || !rt || opt.mute || opt.headless || !opt.recordAudio.empty()) return;
+        const Uint32 target = kQueuedAudioBlockBytes * kQueuedAudioTargetBlocks;
+        int blocks = 0;
+        while (SDL_GetQueuedAudioSize(audioDev) < target && blocks < 4) {
+            rt->audio->mix(queuedAudioBuffer.data(), kQueuedAudioFrames);
+            if (SDL_QueueAudio(audioDev, queuedAudioBuffer.data(), kQueuedAudioBlockBytes) != 0) {
+                fprintf(stderr, "[audio-queue] queue failed: %s\n", SDL_GetError());
+                break;
+            }
+            blocks++;
+        }
+#endif
     };
     std::vector<std::string> params = {argv[0]};
     for (size_t i = 1; i < positional.size(); i++) params.push_back(positional[i]);  // the game's own arguments
@@ -354,10 +408,17 @@ int runOnce(int argc, char** argv) {
     std::string exitError;  // shown once SDL is shut down (the Switch console can't share the screen)
     auto changeGame = [&]() -> bool {
         std::string dir = rt->gameChangeDir, paramStr = rt->gameChangeParams;
+#ifdef __SWITCH__
+        nativeAudio.onGameChange();
+#else
         if (audioDev) {
-            SDL_CloseAudioDevice(audioDev);
-            audioDev = 0;
+            SDL_ClearQueuedAudio(audioDev);
+            fprintf(stderr,
+                    "[audio-queue] cleared device %u for game_change, status=%d, queued=%u\n",
+                    audioDev, static_cast<int>(SDL_GetAudioDeviceStatus(audioDev)),
+                    SDL_GetQueuedAudioSize(audioDev));
         }
+#endif
         rt.reset();
         std::string to = normalizePath(opt.gameDir + "/" + dir);
         std::vector<std::string> p = {argv[0]};
@@ -397,13 +458,23 @@ int runOnce(int argc, char** argv) {
     bool quit = false;
     while (!quit) {
         if (!targetFrame()) break;
+
+        pumpAudioOutput();
+
         SDL_Event e;
         // In the background (a phone's home screen, the Switch's HOME menu): no drawing, no sound,
         // the game waits.
         auto away = [] { return SDL_AtomicGet(&gBackground) || targetSuspended(); };
         if (away()) {
             fprintf(stderr, "[run] in the background at frame %ld: paused\n", frame);
-            if (audioDev) SDL_PauseAudioDevice(audioDev, 1);
+#ifdef __SWITCH__
+            nativeAudio.setPaused(true);
+#else
+            if (audioDev) {
+                SDL_PauseAudioDevice(audioDev, 1);
+                SDL_ClearQueuedAudio(audioDev);
+            }
+#endif
             input.touchPad.releaseAll(*rt);
             while (away() && !quit) {
                 if (SDL_WaitEventTimeout(&e, 100)) input.handleEvent(e, *rt, platform, opt, quit);
@@ -411,17 +482,38 @@ int runOnce(int argc, char** argv) {
             }
             if (quit) break;
             fprintf(stderr, "[run] back in the foreground: resumed\n");
-            if (audioDev) SDL_PauseAudioDevice(audioDev, 0);
+#ifdef __SWITCH__
+            nativeAudio.setPaused(false);
+#else
+            if (audioDev) {
+                SDL_ClearQueuedAudio(audioDev);
+                SDL_PauseAudioDevice(audioDev, 0);
+            }
+#endif
             nextFrame = platform.now();  // don't race to catch up on the time away
             continue;
         }
         if (input.menu.open) {  // the in-game menu: the game waits, silent, under it
-            if (audioDev) SDL_PauseAudioDevice(audioDev, 1);
+#ifdef __SWITCH__
+            nativeAudio.setPaused(true);
+#else
+            if (audioDev) {
+                SDL_PauseAudioDevice(audioDev, 1);
+                SDL_ClearQueuedAudio(audioDev);
+            }
+#endif
             while (SDL_PollEvent(&e)) input.handleEvent(e, *rt, platform, opt, quit);
             targetPollInput(*rt, input.buttons, opt, quit);
             input.menu.poll();
             input.menu.tick(*rt, platform.now());
-            if (!input.menu.open && audioDev) SDL_PauseAudioDevice(audioDev, 0);
+#ifdef __SWITCH__
+            if (!input.menu.open) nativeAudio.setPaused(false);
+#else
+            if (!input.menu.open && audioDev) {
+                SDL_ClearQueuedAudio(audioDev);
+                SDL_PauseAudioDevice(audioDev, 0);
+            }
+#endif
             if (platform.window) {
                 int w, h;
                 platform.drawableSize(w, h);
@@ -483,7 +575,15 @@ int runOnce(int argc, char** argv) {
     }
 
     dev.finish(opt);
-    if (audioDev) SDL_CloseAudioDevice(audioDev);
+#ifdef __SWITCH__
+    nativeAudio.shutdown();
+#else
+    if (audioDev) {
+        SDL_PauseAudioDevice(audioDev, 1);
+        SDL_ClearQueuedAudio(audioDev);
+        SDL_CloseAudioDevice(audioDev);
+    }
+#endif
     rt.reset();
     input.closeAll();
     if (glctx) SDL_GL_DeleteContext(glctx);

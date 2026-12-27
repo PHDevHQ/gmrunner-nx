@@ -147,7 +147,6 @@ private:
     std::unordered_map<int, Group> groups_;
     std::vector<SyncGroup> syncs_;
     std::vector<std::string> streamNames_;
-
     double master_ = 1;
     bool allPaused_ = false;
 
@@ -161,7 +160,6 @@ private:
     size_t diagMaxActiveVoices_ = 0;
     double diagPeak_ = 0;
     double diagSquareSum_ = 0;
-
 };
 
 }  // namespace gm
